@@ -33,11 +33,16 @@ on:
         description: Build only; no tag or release
         type: boolean
         default: false
+      platforms:
+        description: Which platforms to build (use all for a release)
+        type: choice
+        options: [all, linux, macos, windows]
+        default: all
 permissions:
   contents: read
 concurrency:
-  group: release
-  cancel-in-progress: false
+  group: ${{ github.event.inputs.dry_run == 'true' && 'release-dry' || 'release' }}
+  cancel-in-progress: ${{ github.event.inputs.dry_run == 'true' }}
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
@@ -113,6 +118,7 @@ jobs:
 
   build:
     needs: prepare
+    if: ${{ !inputs.platforms || inputs.platforms == 'all' || inputs.platforms == 'linux' }}
     strategy:
       fail-fast: false
       matrix:
@@ -265,18 +271,19 @@ jobs:
   # GitHub Mac, and its target folder, Qt and tools stay between runs.
   build-macos:
     needs: prepare
+    if: ${{ !inputs.platforms || inputs.platforms == 'all' || inputs.platforms == 'macos' }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: arm64
             target: aarch64-apple-darwin
-            runner: ${{ vars.RUNNER_MACOS_ARM64 || 'macos-15' }}
+            runner: ${{ vars.RUNNER_MACOS_ARM64 || 'macos-14' }}
           # Intel Macs: built on the same Apple silicon Mac (Qt's frameworks hold both
           # architectures); ICU is built for x86_64 under Rosetta, and the smoke check runs there.
           - arch: x86_64
             target: x86_64-apple-darwin
-            runner: ${{ vars.RUNNER_MACOS_ARM64 || 'macos-15' }}
+            runner: ${{ vars.RUNNER_MACOS_ARM64 || 'macos-14' }}
     name: build (macos-${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
@@ -481,6 +488,7 @@ jobs:
   # way, with Qt's arm64 build and Rust's aarch64-pc-windows-msvc.
   build-windows:
     needs: prepare
+    if: ${{ !inputs.platforms || inputs.platforms == 'all' || inputs.platforms == 'windows' }}
     strategy:
       fail-fast: false
       matrix:
