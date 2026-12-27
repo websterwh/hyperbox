@@ -278,12 +278,12 @@ jobs:
         include:
           - arch: arm64
             target: aarch64-apple-darwin
-            runner: ${{ vars.RUNNER_MACOS_ARM64 || 'macos-14' }}
+            runner: ${{ vars.RUNNER_MACOS_ARM64 || 'macos-latest' }}
           # Intel Macs: built on the same Apple silicon Mac (Qt's frameworks hold both
           # architectures); ICU is built for x86_64 under Rosetta, and the smoke check runs there.
           - arch: x86_64
             target: x86_64-apple-darwin
-            runner: ${{ vars.RUNNER_MACOS_ARM64 || 'macos-14' }}
+            runner: ${{ vars.RUNNER_MACOS_ARM64 || 'macos-latest' }}
     name: build (macos-${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
