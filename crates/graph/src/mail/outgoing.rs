@@ -247,8 +247,7 @@ impl GraphMail {
         if !answer.is_success() {
             return Err(step(self.api.failure(&answer, Asked::Write).await));
         }
-        let session: Value =
-            serde_json::from_slice(&answer.body).map_err(|_| error::unreadable())?;
+        let session: Value = self.api.decode_value(&answer.body)?;
         let link = session.get("uploadUrl").and_then(Value::as_str);
         let link: Url = api::upload_link(link.ok_or_else(error::unreadable)?)
             .ok_or_else(error::foreign_upload_link)?;
@@ -299,7 +298,11 @@ impl GraphMail {
 /// `"3276800"`).
 fn next_expected(body: &[u8]) -> Option<usize> {
     let body: Value = serde_json::from_slice(body).ok()?;
-    let range = body.get("nextExpectedRanges")?.get(0)?.as_str()?;
+    let range = body
+        .get("nextExpectedRanges")
+        .or_else(|| body.get("NextExpectedRanges"))?
+        .get(0)?
+        .as_str()?;
     range.split('-').next()?.parse().ok()
 }
 
@@ -316,6 +319,7 @@ pub(super) fn id_of(body: &[u8]) -> Result<String> {
     let body: Value = serde_json::from_slice(body).map_err(|_| error::unreadable())?;
     let id = body
         .get("id")
+        .or_else(|| body.get("Id"))
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty());
     Ok(id.ok_or_else(error::unreadable)?.to_owned())

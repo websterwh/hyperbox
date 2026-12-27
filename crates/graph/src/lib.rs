@@ -41,7 +41,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use hyperbox_core::contract::source::TokenSource;
 
-pub use api::MailboxLimit;
+pub use api::{MailboxLimit, Service};
 pub use calendars::Calendar;
 pub use error::{Blocked, Error, Result};
 pub use event::{
@@ -78,8 +78,22 @@ impl Graph {
     /// `token`: the account's source for the Graph resource; `limit`: the mailbox's, shared by
     /// every client of the mailbox.
     pub fn new(token: Arc<dyn TokenSource>, limit: &MailboxLimit) -> Result<Self> {
+        Self::new_service(token, limit, Service::Graph)
+    }
+
+    /// Connects to OutlookService REST v2.0 (`https://outlook.office365.com/api/v2.0/`)
+    /// instead of Microsoft Graph.
+    pub fn new_outlook_rest(token: Arc<dyn TokenSource>, limit: &MailboxLimit) -> Result<Self> {
+        Self::new_service(token, limit, Service::OutlookRest)
+    }
+
+    fn new_service(
+        token: Arc<dyn TokenSource>,
+        limit: &MailboxLimit,
+        service: Service,
+    ) -> Result<Self> {
         Ok(Self {
-            api: api::Api::new(token, None, limit)?,
+            api: api::Api::new_with_service(token, None, limit, service)?,
             primary_id: OnceLock::new(),
             series: Mutex::default(),
             address: String::new(),

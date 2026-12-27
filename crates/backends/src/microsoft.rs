@@ -10,6 +10,8 @@ use crate::ClientUnavailable;
 
 /// Microsoft Graph's host, where an Account on Graph reads, sends and reads its calendar.
 pub const GRAPH_HOST: &str = "graph.microsoft.com";
+/// OutlookService REST v2.0 host, used when the tenant blocks third-party IMAP/Graph consent.
+pub const OUTLOOK_REST_HOST: &str = "outlook.office365.com";
 
 /// Where Microsoft sign-in is.
 #[derive(Clone)]

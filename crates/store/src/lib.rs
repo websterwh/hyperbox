@@ -883,7 +883,12 @@ fn keeps_answered(conn: &Connection, id: AccountId) -> Result<bool> {
         .query_row([id.0], |r| r.get::<_, Json<ServiceConfig<MailBackend>>>(0))
         .optional()
         .db()?
-        .map(|mail| matches!(mail.0.backend, MailBackend::GmailRest | MailBackend::Graph))
+        .map(|mail| {
+            matches!(
+                mail.0.backend,
+                MailBackend::GmailRest | MailBackend::Graph | MailBackend::OutlookRest
+            )
+        })
         .ok_or_else(|| account_not_found(id))
 }
 

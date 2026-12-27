@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::GraphMail;
-use crate::api::{self, Request};
+use crate::api::Request;
 use crate::error::{self, Asked, Result};
 
 /// Folders of one mailbox before Graph is called broken (a link loop, a cycle).
@@ -65,10 +65,10 @@ impl GraphMail {
         let mut queue = VecDeque::from([self.api.url(&["me", "mailFolders"])]);
         while let Some(url) = queue.pop_front() {
             for folder in self.list(url).await? {
-                let search = folder
-                    .odata_type
-                    .as_deref()
-                    .is_some_and(|t| t.eq_ignore_ascii_case("#microsoft.graph.mailSearchFolder"));
+                let search = folder.odata_type.as_deref().is_some_and(|t| {
+                    t.eq_ignore_ascii_case("#microsoft.graph.mailSearchFolder")
+                        || t.eq_ignore_ascii_case("#Microsoft.OutlookServices.MailSearchFolder")
+                });
                 if search || known.skipped.contains(&folder.id) || !seen.insert(folder.id.clone()) {
                     continue;
                 }
@@ -113,7 +113,7 @@ impl GraphMail {
             }
             if let Some(link) = body.get("@odata.nextLink") {
                 let link = link.as_str().ok_or_else(error::unreadable)?;
-                let url = api::graph_link(link).ok_or_else(error::foreign_link)?;
+                let url = self.api.link(link).ok_or_else(error::foreign_link)?;
                 if !links.insert(url.to_string()) {
                     return Err(error::link_loop());
                 }
@@ -177,7 +177,7 @@ impl GraphMail {
         if !answer.is_success() {
             return Err(self.api.failure(&answer, Asked::Read).await);
         }
-        let body: Value = serde_json::from_slice(&answer.body).map_err(|_| error::unreadable())?;
+        let body: Value = self.api.decode_value(&answer.body)?;
         let id = body.get("id").and_then(Value::as_str);
         Ok(Some(id.ok_or_else(error::unreadable)?.to_owned()))
     }

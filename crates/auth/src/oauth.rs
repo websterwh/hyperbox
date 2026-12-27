@@ -610,6 +610,23 @@ pub struct Grant {
 }
 
 impl Grant {
+    /// Constructs a [`Grant`] from an existing refresh token (e.g., from a device-code flow
+    /// or an imported credential). The first access token starts expired so the next use
+    /// refreshes it for the requested resource.
+    pub fn from_refresh_token(
+        refresh_token: impl Into<String>,
+        email: Option<String>,
+        personal: Option<bool>,
+    ) -> Self {
+        Self {
+            refresh_token: Zeroizing::new(refresh_token.into()),
+            refresh_expires: None,
+            access: AccessToken::new(String::new(), SystemTime::UNIX_EPOCH, 0),
+            email,
+            personal,
+        }
+    }
+
     pub fn refresh_token(&self) -> &str {
         &self.refresh_token
     }
@@ -640,15 +657,183 @@ impl fmt::Debug for Grant {
 #[derive(Deserialize)]
 struct Answer {
     access_token: String,
+    #[serde(deserialize_with = "de_u64_or_str")]
     expires_in: u64,
     #[serde(default)]
     refresh_token: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_u64_or_str")]
     refresh_token_expires_in: Option<u64>,
     #[serde(default)]
     scope: Option<String>,
     #[serde(default)]
     id_token: Option<String>,
+}
+
+fn de_u64_or_str<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<u64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum NumOrStr {
+        Num(u64),
+        Str(String),
+    }
+    match NumOrStr::deserialize(d)? {
+        NumOrStr::Num(n) => Ok(n),
+        NumOrStr::Str(s) => s.parse().map_err(serde::de::Error::custom),
+    }
+}
+
+fn de_opt_u64_or_str<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<u64>, D::Error> {
+    Option::<NumOrStrOpt>::deserialize(d).and_then(|opt| match opt {
+        None => Ok(None),
+        Some(NumOrStrOpt::Num(n)) => Ok(Some(n)),
+        Some(NumOrStrOpt::Str(s)) => s.parse().map(Some).map_err(serde::de::Error::custom),
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum NumOrStrOpt {
+    Num(u64),
+    Str(String),
+}
+
+/// An in-progress Microsoft v1 device-code sign-in.
+#[derive(Debug, Clone)]
+pub struct DeviceCode {
+    pub user_code: String,
+    pub device_code: String,
+    pub verification_url: String,
+    pub interval: Duration,
+    pub expires_in: Duration,
+    pub message: String,
+    token_url: Url,
+}
+
+/// One poll result of [`OAuth::poll_device_code`].
+pub enum DeviceCodePoll {
+    Pending,
+    SlowDown,
+    Complete(Grant),
+}
+
+impl OAuth {
+    /// Starts a Microsoft v1 device-code sign-in against `tenant` (e.g. `"common"` or a
+    /// tenant GUID) for `resource` (e.g. `"00000002-0000-0ff1-ce00-000000000000"`).
+    pub async fn start_device_code(&self, tenant: &str, resource: &str) -> Result<DeviceCode> {
+        let name = self.profile().name;
+        let base = format!("https://login.microsoftonline.com/{tenant}/oauth2");
+        let dc_url = Url::parse(&format!("{base}/devicecode"))
+            .map_err(|e| Error::Invalid(format!("bad devicecode URL: {e}")))?;
+        let token_url = Url::parse(&format!("{base}/token"))
+            .map_err(|e| Error::Invalid(format!("bad token URL: {e}")))?;
+        let response = self
+            .http
+            .post(dc_url)
+            .form(&[
+                ("client_id", self.client.id.as_str()),
+                ("resource", resource),
+            ])
+            .send()
+            .await
+            .map_err(|e| error::from_reqwest(name, e))?;
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|e| error::from_reqwest(name, e))?;
+        if !status.is_success() {
+            return Err(error::from_status(name, status, &headers, &body));
+        }
+        #[derive(Deserialize)]
+        struct DcAnswer {
+            user_code: String,
+            device_code: String,
+            verification_url: String,
+            #[serde(default = "default_interval", deserialize_with = "de_u64_or_str")]
+            interval: u64,
+            #[serde(deserialize_with = "de_u64_or_str")]
+            expires_in: u64,
+            #[serde(default)]
+            message: String,
+        }
+        fn default_interval() -> u64 {
+            5
+        }
+        let dc: DcAnswer = serde_json::from_slice(&body)
+            .map_err(|e| Error::Invalid(format!("unreadable devicecode answer: {e}")))?;
+        Ok(DeviceCode {
+            user_code: dc.user_code,
+            device_code: dc.device_code,
+            verification_url: dc.verification_url,
+            interval: Duration::from_secs(dc.interval.max(1)),
+            expires_in: Duration::from_secs(dc.expires_in),
+            message: dc.message,
+            token_url,
+        })
+    }
+
+    /// Polls a [`DeviceCode`] once.
+    pub async fn poll_device_code(&self, dc: &DeviceCode) -> Result<DeviceCodePoll> {
+        let name = self.profile().name;
+        let asked = SystemTime::now();
+        let response = self
+            .http
+            .post(dc.token_url.clone())
+            .form(&[
+                ("grant_type", "device_code"),
+                ("client_id", self.client.id.as_str()),
+                ("code", dc.device_code.as_str()),
+            ])
+            .send()
+            .await
+            .map_err(|e| error::from_reqwest(name, e))?;
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|e| error::from_reqwest(name, e))?;
+        if !status.is_success() {
+            #[derive(Deserialize)]
+            struct ErrBody {
+                #[serde(default)]
+                error: String,
+            }
+            if let Ok(err) = serde_json::from_slice::<ErrBody>(&body) {
+                match err.error.as_str() {
+                    "authorization_pending" => return Ok(DeviceCodePoll::Pending),
+                    "slow_down" => return Ok(DeviceCodePoll::SlowDown),
+                    _ => {}
+                }
+            }
+            return Err(error::from_status(name, status, &headers, &body));
+        }
+        let answer: Answer = serde_json::from_slice(&body)
+            .map_err(|e| Error::Invalid(format!("unreadable token answer: {e}")))?;
+        let refresh = answer
+            .refresh_token
+            .ok_or_else(|| Error::Rejected(format!("{name} did not return a refresh token.")))?;
+        let email = answer
+            .id_token
+            .as_deref()
+            .and_then(|t| id_token::email(t, &self.client.id));
+        let personal = answer
+            .id_token
+            .as_deref()
+            .and_then(|t| id_token::personal(t, &self.client.id));
+        Ok(DeviceCodePoll::Complete(Grant {
+            refresh_token: Zeroizing::new(refresh),
+            refresh_expires: answer
+                .refresh_token_expires_in
+                .and_then(|s| asked.checked_add(Duration::from_secs(s))),
+            access: AccessToken::new(answer.access_token, asked, answer.expires_in),
+            email,
+            personal,
+        }))
+    }
 }
 
 pub(crate) struct TokenAnswer {

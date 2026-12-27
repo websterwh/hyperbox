@@ -23,6 +23,117 @@ use crate::error::{self, Asked, Error, Result};
 
 /// The API root. Every link Graph sends must stay under it.
 pub(crate) const ROOT: &str = "https://graph.microsoft.com/v1.0/";
+/// OutlookService REST v2.0 root.
+pub(crate) const OUTLOOK_REST_ROOT: &str = "https://outlook.office365.com/api/v2.0/";
+
+/// Which Microsoft REST API a client speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Service {
+    #[default]
+    Graph,
+    OutlookRest,
+}
+
+impl Service {
+    pub(crate) const fn root(self) -> &'static str {
+        match self {
+            Self::Graph => ROOT,
+            Self::OutlookRest => OUTLOOK_REST_ROOT,
+        }
+    }
+
+    pub(crate) const fn me_messages_path(self) -> &'static str {
+        match self {
+            Self::Graph => "/v1.0/me/messages",
+            Self::OutlookRest => "/api/v2.0/me/messages",
+        }
+    }
+
+    pub(crate) fn link(self, link: &str) -> Option<Url> {
+        let url = Url::parse(link).ok()?;
+        let root = Url::parse(self.root()).expect("the API root is a URL");
+        let on_root = url.scheme() == root.scheme()
+            && url.host_str() == root.host_str()
+            && url.port_or_known_default() == root.port_or_known_default()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.path().starts_with(root.path());
+        on_root.then_some(url)
+    }
+
+    pub(crate) fn delta_link(self, link: &str) -> Option<Url> {
+        let suffix = match self {
+            Self::Graph => "/calendarView/delta",
+            Self::OutlookRest => "/calendarView",
+        };
+        let url = self.link(link)?;
+        let path = url.path();
+        let on_delta = path.len() > suffix.len()
+            && path
+                .get(path.len() - suffix.len()..)
+                .is_some_and(|end| end.eq_ignore_ascii_case(suffix));
+        on_delta.then_some(url)
+    }
+
+    pub(crate) fn mail_delta_link(self, link: &str) -> Option<(Url, String)> {
+        let url = self.link(link)?;
+        let segments: Vec<&str> = url.path_segments()?.collect();
+        let is = |segment: &str, name: &str| segment.eq_ignore_ascii_case(name);
+        let prefix_len = match self {
+            Self::Graph => 2,
+            Self::OutlookRest => 3,
+        };
+        let (head, tail) = segments.split_at_checked(prefix_len)?;
+        let prefix_ok = match self {
+            Self::Graph => is(head[0], "v1.0") && is(head[1], "me"),
+            Self::OutlookRest => is(head[0], "api") && is(head[1], "v2.0") && is(head[2], "me"),
+        };
+        if !prefix_ok {
+            return None;
+        }
+        let (folder, tail) = match self {
+            Self::Graph => {
+                let (folder, tail) = tail.split_at_checked(tail.len().checked_sub(2)?)?;
+                if !is(tail[0], "messages") || !is(tail[1], "delta") {
+                    return None;
+                }
+                (folder, tail)
+            }
+            Self::OutlookRest => {
+                let (folder, tail) = tail.split_at_checked(tail.len().checked_sub(1)?)?;
+                if !is(tail[0], "messages") {
+                    return None;
+                }
+                (folder, tail)
+            }
+        };
+        let _ = tail;
+        let id = mail_folder_id(folder)?;
+        Some((url, id))
+    }
+
+    pub(crate) fn mail_messages_link(self, link: &str) -> Option<(Url, String)> {
+        let url = self.link(link)?;
+        let segments: Vec<&str> = url.path_segments()?.collect();
+        let is = |segment: &str, name: &str| segment.eq_ignore_ascii_case(name);
+        let prefix_len = match self {
+            Self::Graph => 2,
+            Self::OutlookRest => 3,
+        };
+        let (head, tail) = segments.split_at_checked(prefix_len)?;
+        let prefix_ok = match self {
+            Self::Graph => is(head[0], "v1.0") && is(head[1], "me"),
+            Self::OutlookRest => is(head[0], "api") && is(head[1], "v2.0") && is(head[2], "me"),
+        };
+        if !prefix_ok {
+            return None;
+        }
+        let (folder, tail) = tail.split_at_checked(tail.len().checked_sub(1)?)?;
+        let on_messages = is(tail[0], "messages");
+        let id = mail_folder_id(folder)?;
+        on_messages.then_some((url, id))
+    }
+}
 /// Microsoft: 4 concurrent requests per app per mailbox.
 const IN_FLIGHT: usize = 4;
 /// Microsoft: 10,000 requests per 10 minutes per app per mailbox (16.7 per second); this stays
@@ -125,6 +236,8 @@ pub(crate) struct Api {
     slots: Arc<Semaphore>,
     /// Where requests go instead of Graph: a test fake's origin (feature `fake` only).
     route: Option<Url>,
+    /// Which REST API this client speaks.
+    pub(crate) service: Service,
     /// The body limit of a delta page.
     pub(crate) page_limit: usize,
 }
@@ -134,6 +247,15 @@ impl Api {
         token: Arc<dyn TokenSource>,
         route: Option<Url>,
         limit: &MailboxLimit,
+    ) -> Result<Self> {
+        Self::new_with_service(token, route, limit, Service::Graph)
+    }
+
+    pub(crate) fn new_with_service(
+        token: Arc<dyn TokenSource>,
+        route: Option<Url>,
+        limit: &MailboxLimit,
+        service: Service,
     ) -> Result<Self> {
         // A fake's local server has no TLS.
         let http = Http::builder()
@@ -146,18 +268,57 @@ impl Api {
             gate: Gate::default(),
             slots: Arc::clone(&limit.slots),
             route,
+            service,
             page_limit: LARGE,
         })
     }
 
     /// `path` under the API root, each segment escaped: an id never changes the path.
     pub(crate) fn url(&self, segments: &[&str]) -> Url {
-        let mut url = Url::parse(ROOT).expect("the Graph root is a URL");
+        let mut url = Url::parse(self.service.root()).expect("the API root is a URL");
         url.path_segments_mut()
-            .expect("the Graph root is a base")
+            .expect("the API root is a base")
             .pop_if_empty()
             .extend(segments);
         url
+    }
+
+    pub(crate) fn link(&self, link: &str) -> Option<Url> {
+        self.service.link(link)
+    }
+
+    pub(crate) fn delta_link(&self, link: &str) -> Option<Url> {
+        self.service.delta_link(link)
+    }
+
+    pub(crate) fn mail_delta_link(&self, link: &str) -> Option<(Url, String)> {
+        self.service.mail_delta_link(link)
+    }
+
+    pub(crate) fn mail_messages_link(&self, link: &str) -> Option<(Url, String)> {
+        self.service.mail_messages_link(link)
+    }
+
+    pub(crate) fn me_messages_path(&self) -> &'static str {
+        self.service.me_messages_path()
+    }
+
+    pub(crate) fn decode_value(&self, body: &[u8]) -> Result<Value> {
+        let value: Value = serde_json::from_slice(body).map_err(|_| error::unreadable())?;
+        Ok(match self.service {
+            Service::Graph => value,
+            Service::OutlookRest => normalize_json(value),
+        })
+    }
+
+    pub(crate) fn decode<T: serde::de::DeserializeOwned>(&self, body: &[u8]) -> Result<T> {
+        match self.service {
+            Service::Graph => serde_json::from_slice(body).map_err(|_| error::unreadable()),
+            Service::OutlookRest => {
+                let value = self.decode_value(body)?;
+                serde_json::from_value(value).map_err(|_| error::unreadable())
+            }
+        }
     }
 
     /// One request, and once more with a new token after a 401. Every whole answer is `Ok`
@@ -192,7 +353,7 @@ impl Api {
     pub(crate) async fn json(&self, request: &Request) -> Result<Value> {
         let answer = self.send(request).await?;
         if answer.is_success() {
-            return serde_json::from_slice(&answer.body).map_err(|_| error::unreadable());
+            return self.decode_value(&answer.body);
         }
         Err(self.failure(&answer, request.asked).await)
     }
@@ -245,9 +406,7 @@ impl Api {
             if !answer.is_success() {
                 return Ok(Err(answer));
             }
-            return serde_json::from_slice(&answer.body)
-                .map(Ok)
-                .map_err(|_| error::unreadable());
+            return self.decode_value(&answer.body).map(Ok);
         }
     }
 
@@ -259,6 +418,9 @@ impl Api {
             .await
             .expect("the semaphore stays open");
         let mut prefer = String::from(r#"IdType="ImmutableId", outlook.timezone="UTC""#);
+        if self.service == Service::OutlookRest && request.asked == Asked::Delta {
+            prefer.push_str(", odata.track-changes");
+        }
         if matches!(request.asked, Asked::Delta | Asked::Item) {
             prefer.push_str(r#", outlook.body-content-type="text""#);
         }
@@ -353,23 +515,9 @@ impl Api {
 /// A link Graph sent (`@odata.nextLink`, `@odata.deltaLink`), if it stays under the API root:
 /// HTTPS, Graph's host and port, `/v1.0/`. Any other link would carry the token elsewhere.
 pub(crate) fn graph_link(link: &str) -> Option<Url> {
-    let url = Url::parse(link).ok()?;
-    let root = Url::parse(ROOT).expect("the Graph root is a URL");
-    let on_root = url.scheme() == root.scheme()
-        && url.host_str() == root.host_str()
-        && url.port_or_known_default() == root.port_or_known_default()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.path().starts_with(root.path());
-    on_root.then_some(url)
+    Service::Graph.link(link)
 }
 
-/// The hosts Microsoft documents for an attachment session's `uploadUrl`: "the
-/// `https://outlook.office.com` domain"
-/// (https://learn.microsoft.com/en-us/graph/outlook-large-attachments and
-/// https://learn.microsoft.com/en-us/graph/api/attachment-createuploadsession, checked
-/// 2026-11-20). The national clouds are not documented, and this app uses only the global
-/// Graph.
 const UPLOAD_HOSTS: &[&str] = &["outlook.office.com"];
 
 /// An attachment session's `uploadUrl`, if it is where Microsoft documents it: HTTPS on an
@@ -390,14 +538,7 @@ pub(crate) fn upload_link(link: &str) -> Option<Url> {
 /// `…/calendarView/delta` path, so a stored cursor or a sent link cannot point the token at
 /// another API (mail, files) whose answer would be read as a delta page.
 pub(crate) fn delta_link(link: &str) -> Option<Url> {
-    const DELTA: &str = "/calendarView/delta";
-    let url = graph_link(link)?;
-    let path = url.path();
-    let on_delta = path.len() > DELTA.len()
-        && path
-            .get(path.len() - DELTA.len()..)
-            .is_some_and(|end| end.eq_ignore_ascii_case(DELTA));
-    on_delta.then_some(url)
+    Service::Graph.delta_link(link)
 }
 
 /// A page link of a mail folder's `messages/delta` read and the folder's id: under Graph's
@@ -405,29 +546,40 @@ pub(crate) fn delta_link(link: &str) -> Option<Url> {
 /// `/v1.0/me/mailFolders('{id}')/messages/delta` (the form Microsoft's samples show), so a
 /// stored cursor or a sent link cannot point the token at another API.
 pub(crate) fn mail_delta_link(link: &str) -> Option<(Url, String)> {
-    let url = graph_link(link)?;
-    let segments: Vec<&str> = url.path_segments()?.collect();
-    let is = |segment: &str, name: &str| segment.eq_ignore_ascii_case(name);
-    let (head, tail) = segments.split_at_checked(2)?;
-    let (folder, tail) = tail.split_at_checked(tail.len().checked_sub(2)?)?;
-    let on_delta =
-        is(head[0], "v1.0") && is(head[1], "me") && is(tail[0], "messages") && is(tail[1], "delta");
-    let id = mail_folder_id(folder)?;
-    on_delta.then_some((url, id))
+    Service::Graph.mail_delta_link(link)
 }
 
 /// A page link of a mail folder's `messages` list and the folder's id: under Graph's root,
 /// as [`graph_link`], and exactly `/v1.0/me/mailFolders/{id}/messages` or
 /// `/v1.0/me/mailFolders('{id}')/messages`.
 pub(crate) fn mail_messages_link(link: &str) -> Option<(Url, String)> {
-    let url = graph_link(link)?;
-    let segments: Vec<&str> = url.path_segments()?.collect();
-    let is = |segment: &str, name: &str| segment.eq_ignore_ascii_case(name);
-    let (head, tail) = segments.split_at_checked(2)?;
-    let (folder, tail) = tail.split_at_checked(tail.len().checked_sub(1)?)?;
-    let on_messages = is(head[0], "v1.0") && is(head[1], "me") && is(tail[0], "messages");
-    let id = mail_folder_id(folder)?;
-    on_messages.then_some((url, id))
+    Service::Graph.mail_messages_link(link)
+}
+
+/// Normalizes PascalCase keys returned by OutlookService REST v2.0 into camelCase so all
+/// Graph deserializers work unchanged. Keys starting with `@` (e.g. `@odata.nextLink`) are
+/// preserved.
+pub(crate) fn normalize_json(value: Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(items.into_iter().map(normalize_json).collect()),
+        Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                let key = if !k.starts_with('@')
+                    && k.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
+                {
+                    let mut chars = k.chars();
+                    let first = chars.next().expect("non-empty").to_ascii_lowercase();
+                    format!("{first}{}", chars.as_str())
+                } else {
+                    k
+                };
+                out.insert(key, normalize_json(v));
+            }
+            Value::Object(out)
+        }
+        other => other,
+    }
 }
 
 fn mail_folder_id(folder: &[&str]) -> Option<String> {

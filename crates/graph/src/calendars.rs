@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::Graph;
-use crate::api::{self, Request};
+use crate::api::Request;
 use crate::error::{self, Asked, Result};
 use crate::event::{EmailAddress, MeetingProvider};
 
@@ -64,7 +64,7 @@ impl Graph {
             let Some(next) = page.get("@odata.nextLink").and_then(Value::as_str) else {
                 return Ok(calendars);
             };
-            url = api::graph_link(next).ok_or_else(error::foreign_link)?;
+            url = self.api.link(next).ok_or_else(error::foreign_link)?;
             if !seen.insert(url.to_string()) {
                 return Err(error::link_loop());
             }

@@ -133,6 +133,10 @@ pub enum MailBackend {
     /// Folder with immutable ids. Its credential is the one Microsoft refresh token
     /// (`OAuth { grant: Mail }`).
     Graph,
+    /// OutlookService REST v2.0 (`https://outlook.office365.com/api/v2.0/`), used when the
+    /// tenant blocks third-party IMAP/Graph consent and signs in with a first-party Outlook
+    /// client.
+    OutlookRest,
     /// JMAP mail (RFC 8621, contract v17). `session`: the HTTPS URL of the JMAP session
     /// resource (Fastmail: `https://api.fastmail.com/jmap/session`). An OAuth bearer goes only
     /// to the hosts that the profile pins, whatever the session names.
@@ -150,6 +154,8 @@ pub enum SubmitBackend {
     /// Microsoft Graph `sendMail` (docs/adr/0016, owner decision 2026-11-19). Graph keeps its
     /// own Sent copy.
     Graph,
+    /// OutlookService REST v2.0 `sendMail` (`https://outlook.office365.com/api/v2.0/me/sendMail`).
+    OutlookRest,
     /// JMAP `EmailSubmission` on the session of `MailBackend::Jmap` (contract v17). The server
     /// keeps the Sent copy. An Account sends over JMAP only when it reads over JMAP.
     Jmap,
@@ -174,6 +180,8 @@ pub enum CalendarBackend {
     /// Microsoft Graph (contract v15c): the primary calendar of the mailbox. Its credential is
     /// `SameAsMail`, the one Microsoft refresh token of the mail.
     Graph,
+    /// OutlookService REST v2.0 calendar (`https://outlook.office365.com/api/v2.0/me/calendars`).
+    OutlookRest,
     /// A CalDAV server (contract v15b). `home_set`: the HTTPS URL of the calendar home that
     /// discovery found (iCloud: on the partition host). Its credential is `CalendarPassword`
     /// or `SameAsMail` (a mail `Password`).

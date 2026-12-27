@@ -1095,7 +1095,7 @@ impl Graph {
             let Some(next) = page.get("@odata.nextLink").and_then(Value::as_str) else {
                 return Ok(Listed::Missing);
             };
-            url = api::graph_link(next).ok_or_else(error::foreign_link)?;
+            url = self.api.link(next).ok_or_else(error::foreign_link)?;
             if !seen.insert(url.to_string()) {
                 return Ok(Listed::Limit);
             }

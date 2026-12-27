@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use hyperbox_backends::GRAPH_HOST;
+use hyperbox_backends::{GRAPH_HOST, OUTLOOK_REST_HOST};
 use hyperbox_core::contract::model::{
     Account, AccountId, ArchiveMode, CredentialRef, MailBackend, ProfileId,
 };
@@ -58,6 +58,7 @@ fn account_info_in(a: &Account, avatar_dir: Option<&std::path::Path>) -> Value {
     };
     let hosts = match &a.mail.backend {
         MailBackend::Graph => (GRAPH_HOST.to_owned(), GRAPH_HOST.to_owned()),
+        MailBackend::OutlookRest => (OUTLOOK_REST_HOST.to_owned(), OUTLOOK_REST_HOST.to_owned()),
         MailBackend::Jmap { .. } => {
             let host = jmap.clone().unwrap_or_default();
             (host.clone(), host)

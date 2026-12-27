@@ -29,7 +29,7 @@ use hyperbox_core::contract::source::{
 use hyperbox_core::contract::{self, BoxFuture};
 use hyperbox_net::Lane;
 
-use crate::api::{Api, MailboxLimit};
+use crate::api::{Api, MailboxLimit, Service};
 use crate::error::Result;
 use crate::source::with_page;
 pub use keys::{KeyPage, MessageKey};
@@ -53,6 +53,12 @@ impl GraphMail {
     /// every Graph client of the mailbox.
     pub fn new(token: Arc<dyn TokenSource>, limit: &MailboxLimit) -> Result<Self> {
         Self::with_api(Api::new(token, None, limit)?)
+    }
+
+    /// Connects to OutlookService REST v2.0 (`https://outlook.office365.com/api/v2.0/`)
+    /// instead of Microsoft Graph.
+    pub fn new_outlook_rest(token: Arc<dyn TokenSource>, limit: &MailboxLimit) -> Result<Self> {
+        Self::with_api(Api::new_with_service(token, None, limit, Service::OutlookRest)?)
     }
 
     /// For a test fake (feature `fake`): every request goes to `origin`, as

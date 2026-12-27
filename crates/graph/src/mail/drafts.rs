@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 
 use super::GraphMail;
 use super::outgoing::{id_of, odata_text, step};
-use crate::api::{self, Request};
+use crate::api::Request;
 use crate::error::{self, Asked, Result};
 use crate::send::fits;
 use crate::split;
@@ -239,7 +239,7 @@ impl GraphMail {
             }
             if let Some(link) = body.get("@odata.nextLink") {
                 let link = link.as_str().ok_or_else(error::unreadable)?;
-                let url = api::graph_link(link).ok_or_else(error::foreign_link)?;
+                let url = self.api.link(link).ok_or_else(error::foreign_link)?;
                 if !links.insert(url.to_string()) {
                     return Err(error::link_loop());
                 }

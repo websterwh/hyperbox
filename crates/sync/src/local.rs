@@ -106,7 +106,10 @@ pub fn move_to(
     let (add, remove) = (find(add)?, find(remove)?);
     let add: Vec<&Folder> = add.iter().collect();
     let remove: Vec<&Folder> = remove.iter().collect();
-    let one_folder = t.account.mail.backend == MailBackend::Graph;
+    let one_folder = matches!(
+        t.account.mail.backend,
+        MailBackend::Graph | MailBackend::OutlookRest
+    );
     let messages = t
         .messages
         .iter()

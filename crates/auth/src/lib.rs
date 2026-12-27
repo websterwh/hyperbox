@@ -77,13 +77,14 @@ pub use issuers::{
     CALENDARS_SCOPE, ClientKind, FASTMAIL, FASTMAIL_CALENDAR, FASTMAIL_JMAP, FASTMAIL_MAIL, GOOGLE,
     GOOGLE_MAIL, IdentityClaim, IssuerId, JMAP_SCOPES, MAIL_SCOPE, MICROSOFT,
     MICROSOFT_CALENDAR_SCOPE, MICROSOFT_CLIENT_ID_VAR, MICROSOFT_GRAPH, MICROSOFT_GRAPH_MAIL,
-    MICROSOFT_IMAP_SCOPE, MICROSOFT_MAIL, MICROSOFT_MAIL_SCOPE, MICROSOFT_SEND_SCOPE,
-    MICROSOFT_SMTP_SCOPE, OAuthProfile, Resource,
+    MICROSOFT_IMAP_SCOPE, MICROSOFT_MAIL, MICROSOFT_MAIL_SCOPE, MICROSOFT_OUTLOOK_REST,
+    MICROSOFT_OUTLOOK_REST_SCOPE, MICROSOFT_SEND_SCOPE, MICROSOFT_SMTP_SCOPE, OAuthProfile,
+    Resource,
 };
 #[cfg(target_os = "macos")]
 pub use keychain::Keychain;
 pub use loopback::{ADMIN_POLICY_ENFORCED, refusal_code};
-pub use oauth::{Grant, OAuth, SignIn, SignInFailure, revoke_token};
+pub use oauth::{DeviceCode, DeviceCodePoll, Grant, OAuth, SignIn, SignInFailure, revoke_token};
 pub use registration::forget as forget_registration;
 #[cfg(target_os = "linux")]
 pub use secret_service::SecretService;

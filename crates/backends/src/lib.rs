@@ -27,7 +27,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use hyperbox_auth::{MICROSOFT_GRAPH, MICROSOFT_GRAPH_MAIL, Resource, SecretKind, Secrets, Tokens};
+use hyperbox_auth::{
+    MICROSOFT_GRAPH, MICROSOFT_GRAPH_MAIL, MICROSOFT_OUTLOOK_REST, Resource, SecretKind, Secrets,
+    Tokens,
+};
 use hyperbox_caldav::{CalDav, Net, Quirks, SystemNet};
 use hyperbox_core::contract::calendar::CalendarSource;
 use hyperbox_core::contract::model::{
@@ -53,8 +56,8 @@ pub use google::{ClientUnavailable, Google, signs_in_with_google};
 pub use google_calendar::{GoogleCalendars, ReadSession, Readers, Writers};
 use hyperbox_imap::Fingerprint;
 pub use microsoft::{
-    GRAPH_HOST, Microsoft, microsoft_profile, microsoft_settings, signed_in_profile,
-    signs_in_with_microsoft,
+    GRAPH_HOST, Microsoft, OUTLOOK_REST_HOST, microsoft_profile, microsoft_settings,
+    signed_in_profile, signs_in_with_microsoft,
 };
 use pins::AccountPins;
 pub use pins::{CERTIFICATE, Pinned, record_certificate};
@@ -331,7 +334,16 @@ impl Backends {
             return Graph::routed_with(tokens, origin, &limit)
                 .map(|graph| graph.with_address(&account.address).with_consent_page(page));
         }
-        Graph::new(tokens, &limit)
+        let make = if matches!(account.mail.backend, MailBackend::OutlookRest)
+            || matches!(
+                account.calendar.as_ref().map(|c| &c.backend),
+                Some(CalendarBackend::OutlookRest)
+            ) {
+            Graph::new_outlook_rest
+        } else {
+            Graph::new
+        };
+        make(tokens, &limit)
             .map(|graph| graph.with_address(&account.address).with_consent_page(page))
     }
 
@@ -345,7 +357,12 @@ impl Backends {
                 .map(|mail| mail.with_consent_page(page))
                 .map_err(graph_failed);
         }
-        GraphMail::new(tokens, &limit)
+        let make = if matches!(account.mail.backend, MailBackend::OutlookRest) {
+            GraphMail::new_outlook_rest
+        } else {
+            GraphMail::new
+        };
+        make(tokens, &limit)
             .map(|mail| mail.with_consent_page(page))
             .map_err(graph_failed)
     }
@@ -587,6 +604,7 @@ pub fn moves_to_graph(account: &Account) -> bool {
 fn graph_resource(account: &Account) -> &'static Resource {
     match account.mail.backend {
         MailBackend::Graph => &MICROSOFT_GRAPH_MAIL,
+        MailBackend::OutlookRest => &MICROSOFT_OUTLOOK_REST,
         MailBackend::Imap(_) | MailBackend::GmailRest | MailBackend::Jmap { .. } => {
             &MICROSOFT_GRAPH
         }
@@ -708,7 +726,10 @@ impl Plan {
             }
             // A Microsoft token goes only to Microsoft. Mail and sending are both on Graph or
             // neither: a record half on Graph is not one this code makes.
-            (MailBackend::Graph, SubmitBackend::Graph) if sign_in == SignIn::Microsoft => {
+            (MailBackend::Graph, SubmitBackend::Graph)
+            | (MailBackend::OutlookRest, SubmitBackend::OutlookRest)
+                if sign_in == SignIn::Microsoft =>
+            {
                 Mail::Graph { window }
             }
             // A password goes to a JMAP server Hyperbox found in setup. Mail and sending are both
@@ -738,13 +759,15 @@ impl Plan {
         match &calendar.backend {
             CalendarBackend::GoogleApi => Some(Calendar::Google),
             // A Microsoft token goes only to Microsoft: the mail must sign in with Microsoft.
-            CalendarBackend::Graph => (calendar.credential == CredentialRef::SameAsMail
-                && account.mail.credential
-                    == CredentialRef::OAuth {
-                        grant: GrantId::Mail,
-                    }
-                && account.profile.issuer() == Some(Issuer::Microsoft))
-            .then_some(Calendar::Graph),
+            CalendarBackend::Graph | CalendarBackend::OutlookRest => {
+                (calendar.credential == CredentialRef::SameAsMail
+                    && account.mail.credential
+                        == CredentialRef::OAuth {
+                            grant: GrantId::Mail,
+                        }
+                    && account.profile.issuer() == Some(Issuer::Microsoft))
+                .then_some(Calendar::Graph)
+            }
             CalendarBackend::CalDav { home_set } => {
                 let home = Url::parse(home_set)
                     .ok()
@@ -772,9 +795,10 @@ impl Plan {
                 };
                 let user = match &account.mail.backend {
                     MailBackend::Imap(endpoint) => endpoint.user.clone(),
-                    MailBackend::GmailRest | MailBackend::Graph | MailBackend::Jmap { .. } => {
-                        account.address.clone()
-                    }
+                    MailBackend::GmailRest
+                    | MailBackend::Graph
+                    | MailBackend::OutlookRest
+                    | MailBackend::Jmap { .. } => account.address.clone(),
                 };
                 Some(Calendar::CalDav {
                     quirks: Quirks::from_discovered(&calendar.discovered, &home),

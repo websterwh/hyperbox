@@ -21,6 +21,8 @@ pub const MICROSOFT_CALENDAR_SCOPE: &str = "https://graph.microsoft.com/Calendar
 pub const MICROSOFT_SEND_SCOPE: &str = "https://graph.microsoft.com/Mail.Send";
 /// Read and change mail through Microsoft Graph (an account whose mail is on Graph).
 pub const MICROSOFT_MAIL_SCOPE: &str = "https://graph.microsoft.com/Mail.ReadWrite";
+/// Access Exchange Online via OutlookService REST v2.0 (`https://outlook.office365.com/api/v2.0`).
+pub const MICROSOFT_OUTLOOK_REST_SCOPE: &str = "https://outlook.office365.com/.default";
 
 /// A service that an access token is for. Microsoft gives one access token per resource, each
 /// with its own expiry; Google's one access token covers every scope of the grant.
@@ -59,6 +61,13 @@ pub static MICROSOFT_GRAPH_MAIL: Resource = Resource {
         MICROSOFT_SEND_SCOPE,
         MICROSOFT_MAIL_SCOPE,
     ],
+};
+
+/// Mail, sending and the calendar on `outlook.office365.com/api/v2.0`, used when the tenant
+/// blocks third-party IMAP/Graph consent and signs in with a first-party Outlook client.
+pub static MICROSOFT_OUTLOOK_REST: Resource = Resource {
+    audience: "https://outlook.office365.com",
+    scopes: &[MICROSOFT_OUTLOOK_REST_SCOPE],
 };
 
 /// IMAP, POP and SMTP at an issuer of the open public client profile
@@ -199,7 +208,12 @@ pub static MICROSOFT: OAuthProfile = OAuthProfile {
     identity_scopes: &["openid", "email", "offline_access"],
     authorize_params: &[],
     prompt: "select_account",
-    resources: &[&MICROSOFT_MAIL, &MICROSOFT_GRAPH, &MICROSOFT_GRAPH_MAIL],
+    resources: &[
+        &MICROSOFT_MAIL,
+        &MICROSOFT_GRAPH,
+        &MICROSOFT_GRAPH_MAIL,
+        &MICROSOFT_OUTLOOK_REST,
+    ],
     token_per_resource: true,
     admin_consent: Some("https://login.microsoftonline.com/organizations/adminconsent"),
 };
@@ -255,7 +269,12 @@ impl OAuthProfile {
     /// The `scope` of a sign-in: the identity scopes, then each resource's scopes once.
     pub(crate) fn sign_in_scope(&self) -> String {
         let mut scopes: Vec<&str> = self.identity_scopes.to_vec();
-        for scope in self.resources.iter().flat_map(|r| r.scopes) {
+        for scope in self
+            .resources
+            .iter()
+            .filter(|r| **r != &MICROSOFT_OUTLOOK_REST)
+            .flat_map(|r| r.scopes)
+        {
             if !scopes.contains(scope) {
                 scopes.push(scope);
             }

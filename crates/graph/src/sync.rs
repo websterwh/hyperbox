@@ -32,7 +32,7 @@ use reqwest::{StatusCode, Url};
 use serde_json::Value;
 
 use crate::Graph;
-use crate::api::{self, PAGE_SIZE, Request};
+use crate::api::{PAGE_SIZE, Request, Service};
 use crate::error::{self, Asked, Result};
 use crate::event::{Event, Span};
 use hyperbox_core::contract;
@@ -63,14 +63,14 @@ impl Cursor {
 
     /// The window and the link. `None` for a cursor this crate did not make, or whose link
     /// left Graph's root (a stored value is not trusted with the token).
-    fn read(&self) -> Option<(Span, Url)> {
+    fn read(&self, service: Service) -> Option<(Span, Url)> {
         let mut parts = self.0.split(' ');
         if parts.next()? != CURSOR_TAG {
             return None;
         }
         let start: Timestamp = parts.next()?.parse().ok()?;
         let end: Timestamp = parts.next()?.parse().ok()?;
-        let link = api::delta_link(parts.next()?)?;
+        let link = service.delta_link(parts.next()?)?;
         parts
             .next()
             .is_none()
@@ -154,12 +154,17 @@ impl Graph {
         if window.start >= window.end {
             return Err(contract::Error::Invalid("the sync window is empty".into()));
         }
-        let (coverage, next) = match cursor.and_then(Cursor::read) {
+        let (coverage, next) = match cursor.and_then(|c| c.read(self.api.service)) {
             Some((was, link)) if was == window => (Coverage::Delta, link),
             _ => {
-                let mut url = self
-                    .api
-                    .url(&["me", "calendars", calendar, "calendarView", "delta"]);
+                let mut url = match self.api.service {
+                    Service::Graph => self
+                        .api
+                        .url(&["me", "calendars", calendar, "calendarView", "delta"]),
+                    Service::OutlookRest => {
+                        self.api.url(&["me", "calendars", calendar, "calendarView"])
+                    }
+                };
                 url.query_pairs_mut()
                     .append_pair("startDateTime", &window.start.to_string())
                     .append_pair("endDateTime", &window.end.to_string());
@@ -207,7 +212,7 @@ impl Graph {
         let request = self.event_request(calendar, id);
         let answer = self.api.send(&request).await?;
         if answer.is_success() {
-            let event = serde_json::from_slice(&answer.body).map_err(|_| error::unreadable())?;
+            let event = self.api.decode(&answer.body)?;
             return Ok(Master::Found(Box::new(event)));
         }
         match answer.status {
@@ -248,14 +253,22 @@ impl Run<'_> {
         let delta = body.get("@odata.deltaLink").and_then(Value::as_str);
         let (next, cursor) = match (next, delta) {
             (Some(next), None) => {
-                let url = api::delta_link(next).ok_or_else(error::foreign_link)?;
+                let url = self
+                    .graph
+                    .api
+                    .delta_link(next)
+                    .ok_or_else(error::foreign_link)?;
                 if !self.links.insert(url.to_string()) {
                     return Err(error::link_loop());
                 }
                 (Some(url), None)
             }
             (None, Some(delta)) => {
-                let url = api::delta_link(delta).ok_or_else(error::foreign_link)?;
+                let url = self
+                    .graph
+                    .api
+                    .delta_link(delta)
+                    .ok_or_else(error::foreign_link)?;
                 (None, Some(Cursor::new(&self.window, &url)))
             }
             _ => return Err(error::unreadable()),
@@ -332,10 +345,13 @@ mod tests {
             Url::parse("https://graph.microsoft.com/v1.0/me/calendarView/delta?$deltatoken=x")
                 .unwrap();
         let cursor = Cursor::new(&window(), &link);
-        assert_eq!(cursor.read(), Some((window(), link)));
+        assert_eq!(cursor.read(Service::Graph), Some((window(), link)));
         let moved = Cursor(cursor.0.replace("graph.microsoft.com", "graph.example.com"));
-        assert_eq!(moved.read(), None);
-        assert_eq!(Cursor("graph1 nonsense".into()).read(), None);
-        assert_eq!(Cursor(format!("{} extra", cursor.0)).read(), None);
+        assert_eq!(moved.read(Service::Graph), None);
+        assert_eq!(Cursor("graph1 nonsense".into()).read(Service::Graph), None);
+        assert_eq!(
+            Cursor(format!("{} extra", cursor.0)).read(Service::Graph),
+            None
+        );
     }
 }

@@ -85,7 +85,7 @@ impl GraphMail {
             let url = at
                 .next
                 .as_deref()
-                .and_then(api::graph_link)
+                .and_then(|link| self.api().link(link))
                 .filter(|url| url.path().eq_ignore_ascii_case(first.path()))
                 .unwrap_or(first);
             let answer = self.api().send(&Request::get(url, Asked::Read)).await?;
@@ -97,8 +97,7 @@ impl GraphMail {
             if !answer.is_success() {
                 return Err(self.api().failure(&answer, Asked::Read).await);
             }
-            let body: Value =
-                serde_json::from_slice(&answer.body).map_err(|_| error::unreadable())?;
+            let body: Value = self.api().decode_value(&answer.body)?;
             for item in body
                 .get("value")
                 .and_then(Value::as_array)

@@ -71,8 +71,10 @@ impl Parts {
 /// MIME, and the parts can change their order. A Microsoft Account on SMTP sends through Graph
 /// once its tenant turned SMTP AUTH off, which the engine cannot see: it counts as Graph.
 pub(crate) fn exact_parts(account: &Account) -> bool {
-    !matches!(account.submit.backend, SubmitBackend::Graph)
-        && account.profile != ProfileId::Microsoft
+    !matches!(
+        account.submit.backend,
+        SubmitBackend::Graph | SubmitBackend::OutlookRest
+    ) && account.profile != ProfileId::Microsoft
 }
 
 /// Whether `raw`, the bytes of `draft`, are kept for its server copy: not with files.

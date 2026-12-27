@@ -72,7 +72,7 @@ use jiff::civil::Date;
 use reqwest::{StatusCode, Url};
 use serde_json::Value;
 
-use crate::api::{self, PAGE_SIZE};
+use crate::api::{PAGE_SIZE, Service};
 use crate::error::{self, Asked, Blocked, Error, Result};
 use crate::event::{Event, EventType, Span};
 use crate::{Calendar, Graph};
@@ -341,7 +341,7 @@ impl Position {
         };
         let window = Span { start, end };
         if tag == OLD_CURSOR_TAG {
-            let link = api::delta_link(parts.next()?)?;
+            let link = Service::Graph.delta_link(parts.next()?)?;
             return parts.next().is_none().then_some(Self {
                 window,
                 step,
@@ -360,7 +360,11 @@ impl Position {
         while let Some(part_end) = parts.next() {
             let link = match parts.next()? {
                 "-" => None,
-                link => Some(api::delta_link(link)?),
+                link => Some(
+                    Service::Graph
+                        .delta_link(link)
+                        .or_else(|| Service::OutlookRest.delta_link(link))?,
+                ),
             };
             list.push(Part {
                 end: part_end.parse().ok()?,
@@ -492,7 +496,10 @@ impl Graph {
                 Some(link) => link.clone(),
                 None => {
                     let part = at.part();
-                    let mut url = self.api.url(&["me", "calendarView", "delta"]);
+                    let mut url = match self.api.service {
+                        Service::Graph => self.api.url(&["me", "calendarView", "delta"]),
+                        Service::OutlookRest => self.api.url(&["me", "calendarView"]),
+                    };
                     url.query_pairs_mut()
                         .append_pair("startDateTime", &part.start.to_string())
                         .append_pair("endDateTime", &part.end.to_string());
@@ -515,7 +522,7 @@ impl Graph {
                 }
                 Err(answer) => return Err(self.api.failure(&answer, Asked::Delta).await),
             };
-            let mut raw = parse_page(&body)?;
+            let mut raw = parse_page_for(&body, self.api.service)?;
             if coverage == Coverage::Delta
                 && at.series
                 && !self.memo().knows_removals(&window, &raw)
@@ -606,7 +613,9 @@ impl Graph {
         let request = self.event_request(calendar, series);
         let answer = self.api.send(&request).await?;
         if answer.is_success() {
-            return Ok(serde_json::from_slice::<Event>(&answer.body)
+            return Ok(self
+                .api
+                .decode::<Event>(&answer.body)
                 .ok()
                 .map_or(Master::Hidden, master));
         }
@@ -898,6 +907,10 @@ fn read_page(body: &Value) -> Result<Read> {
 /// a link off Graph's root, or no `value` list is an error; one event that does not read is
 /// skipped.
 fn parse_page(body: &Value) -> Result<Raw> {
+    parse_page_for(body, Service::Graph)
+}
+
+fn parse_page_for(body: &Value, service: Service) -> Result<Raw> {
     let next = body.get("@odata.nextLink").and_then(Value::as_str);
     let delta = body.get("@odata.deltaLink").and_then(Value::as_str);
     let (link, more) = match (next, delta) {
@@ -905,7 +918,7 @@ fn parse_page(body: &Value) -> Result<Raw> {
         (None, Some(link)) => (link, false),
         _ => return Err(error::unreadable()),
     };
-    let link = api::delta_link(link).ok_or_else(error::foreign_link)?;
+    let link = service.delta_link(link).ok_or_else(error::foreign_link)?;
     let entries = body
         .get("value")
         .and_then(Value::as_array)

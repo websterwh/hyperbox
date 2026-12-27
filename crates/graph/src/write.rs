@@ -90,7 +90,7 @@ impl Graph {
         let request = Request::write(Method::POST, url, Some(Value::Object(body)));
         let answer = self.api.send(&request).await?;
         if answer.is_success() {
-            let value = serde_json::from_slice(&answer.body).map_err(|_| error::unreadable())?;
+            let value = self.api.decode_value(&answer.body)?;
             return Ok(Made::Event(event(value)?));
         }
         let duplicate = error::is_duplicate_transaction(answer.status, &answer.body);
@@ -213,7 +213,7 @@ impl Graph {
             let body = if answer.body.is_empty() {
                 Value::Null
             } else {
-                serde_json::from_slice(&answer.body).map_err(|_| error::unreadable())?
+                self.api.decode_value(&answer.body)?
             };
             return Ok(Write::Applied(body));
         }
