@@ -90,6 +90,9 @@ Rectangle {
     property var openUrl: url => Qt.openUrlExternally(url)
     // A Microsoft sign-in that waits for "Add account": { address, mail, sending }, or null.
     property var microsoftSignedIn: null
+    // Device-code sign-in state for OutlookService REST v2.0 (work/school tenants).
+    property string microsoftDeviceCode: ""
+    property bool microsoftDeviceCodeMode: false
     // Which browser sign-in the keyring check is for: google | microsoft.
     property string browserIssuer: "google"
     // How a browser sign-in (Google or Microsoft) ended badly (journey spec G4):
@@ -1116,6 +1119,11 @@ Rectangle {
         startBrowserSignIn("microsoft")
     }
 
+    function continueWithMicrosoftDeviceCode() {
+        startBrowserSignIn("microsoft")
+        microsoftDeviceCodeMode = true
+    }
+
     function startBrowserSignIn(issuer) {
         if (!inBrowser && step !== "microsoftConfirm") googleFrom = step
         browserIssuer = issuer
@@ -1126,6 +1134,8 @@ Rectangle {
         browserSince = 0
         showDetails = false
         microsoftSignedIn = null
+        microsoftDeviceCode = ""
+        microsoftDeviceCodeMode = false
         if (issuer === "google") {
             refusedBy = noRefusal
             lastRefusal = null
@@ -1487,8 +1497,12 @@ Rectangle {
             root.googleUrl = ""
             root.step = root.browserIssuer
             const hint = AccountSetup.isAddress(root.address) ? root.address.trim() : ""
-            if (root.browserIssuer === "microsoft") MailService.addMicrosoftAccount(hint)
-            else MailService.addGmailAccount(hint)
+            if (root.browserIssuer === "microsoft") {
+                if (root.microsoftDeviceCodeMode) MailService.addMicrosoftDeviceCodeAccount(hint)
+                else MailService.addMicrosoftAccount(hint)
+            } else {
+                MailService.addGmailAccount(hint)
+            }
         }
     }
 
@@ -1567,6 +1581,12 @@ Rectangle {
             const step = JSON.parse(json)
             if (state === "browser") {
                 root.googleUrl = step.url
+                root.openUrl(step.url)
+                return
+            }
+            if (state === "deviceCode") {
+                root.googleUrl = step.url
+                root.microsoftDeviceCode = step.userCode ?? ""
                 root.openUrl(step.url)
                 return
             }
@@ -2199,6 +2219,19 @@ Rectangle {
                 Layout.topMargin: 24
                 steps: root.warnSteps
             }
+            // Microsoft device code, shown while waiting for the person to enter it in the browser.
+            CopyField {
+                id: microsoftDeviceCodeField
+                visible: root.shownView === "waiting" && root.browserIssuer === "microsoft" && root.microsoftDeviceCode !== ""
+                Layout.alignment: Qt.AlignHCenter
+                Layout.fillWidth: false
+                Layout.preferredWidth: 320
+                Layout.topMargin: 20
+                label: qsTr("Device code")
+                value: root.microsoftDeviceCode
+                action: qsTr("Copy")
+                hint: qsTr("Enter this code on Microsoft’s sign-in page, then sign in with your account.")
+            }
             RowLayout {
                 visible: root.shownView === "waiting" || (root.shownView === "welcome" && !root.firstRun)
                 Layout.alignment: Qt.AlignHCenter
@@ -2373,7 +2406,7 @@ Rectangle {
                     hint: qsTr("The admin can mark Hyperbox as Trusted with this ID in the Google Admin console, under Security › Access and data control › API controls.")
                 }
                 RowLayout {
-                    visible: root.shownView === "browserError" && root.hasDetails && root.googleState !== "refusedAdmin"
+                    visible: root.shownView === "browserError" && ((root.hasDetails && root.googleState !== "refusedAdmin") || root.browserIssuer === "microsoft")
                     Layout.topMargin: -6
                     spacing: 8
                     Button {
@@ -2383,6 +2416,14 @@ Rectangle {
                         size: "sm"
                         text: root.showDetails ? qsTr("Hide details") : qsTr("Details")
                         onClicked: root.showDetails = !root.showDetails
+                    }
+                    Button {
+                        id: useDeviceCodeButton
+                        visible: root.browserIssuer === "microsoft"
+                        variant: "ghost"
+                        size: "sm"
+                        text: qsTr("Use device code (work/school)")
+                        onClicked: root.continueWithMicrosoftDeviceCode()
                     }
                 }
                 Label {

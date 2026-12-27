@@ -58,7 +58,12 @@ impl GraphMail {
     /// Connects to OutlookService REST v2.0 (`https://outlook.office365.com/api/v2.0/`)
     /// instead of Microsoft Graph.
     pub fn new_outlook_rest(token: Arc<dyn TokenSource>, limit: &MailboxLimit) -> Result<Self> {
-        Self::with_api(Api::new_with_service(token, None, limit, Service::OutlookRest)?)
+        Self::with_api(Api::new_with_service(
+            token,
+            None,
+            limit,
+            Service::OutlookRest,
+        )?)
     }
 
     /// For a test fake (feature `fake`): every request goes to `origin`, as

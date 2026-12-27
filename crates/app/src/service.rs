@@ -66,7 +66,10 @@ pub use hyperbox_backends::SyncWindow;
 pub(crate) use hyperbox_backends::signs_in_with_google;
 #[cfg(test)]
 pub(crate) use microsoft::microsoft_account;
-pub use microsoft::{MICROSOFT_BROWSER_TEXT, MICROSOFT_WAITING_TEXT, SignedInSummary};
+pub use microsoft::{
+    MICROSOFT_BROWSER_TEXT, MICROSOFT_DEVICE_CODE_TEXT, MICROSOFT_WAITING_TEXT, MicrosoftPrompt,
+    SignedInSummary,
+};
 pub use opening::{OpenFailure, Problem};
 pub use sign_in::{SIGN_IN_TIMEOUT, SignInError, browser_issuer, done_text};
 

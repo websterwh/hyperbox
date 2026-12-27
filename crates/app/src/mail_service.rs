@@ -138,6 +138,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "addMicrosoftAccount"]
         fn add_microsoft_account(self: &MailService, hint: &QString);
+        /// Signs in with Microsoft using the first-party device-code flow (`OutlookRest`);
+        /// progress comes as `microsoftSignIn`, up to `signedIn`.
+        #[qinvokable]
+        #[cxx_name = "addMicrosoftDeviceCodeAccount"]
+        fn add_microsoft_device_code_account(self: &MailService, hint: &QString);
         /// "Add account" after `signedIn`: saves the Account (`microsoftSignIn` `done`).
         #[qinvokable]
         #[cxx_name = "confirmMicrosoftAccount"]

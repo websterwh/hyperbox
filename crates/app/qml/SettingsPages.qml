@@ -426,6 +426,13 @@ Item {
         }
         function onMicrosoftSignIn(account, state, json) {
             const step = JSON.parse(json)
+            if (state === "deviceCode") {
+                if (account === root.signingIn && step.userCode) {
+                    root.showToast(qsTr("Enter device code %1 on Microsoft’s page").arg(step.userCode), false)
+                }
+                root.signInStep(account, "browser", step.text, step.url)
+                return
+            }
             root.signInStep(account, state, step.text, step.url)
         }
     }

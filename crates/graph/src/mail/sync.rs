@@ -140,10 +140,11 @@ struct FolderState {
 impl State {
     fn read(cursor: &SyncCursor, service: Service) -> Result<Self> {
         let state: State = serde_json::from_str(&cursor.0).map_err(|_| expired())?;
-        let links_ok = state
-            .folders
-            .iter()
-            .all(|f| f.link.as_deref().is_none_or(|l| f.page(l, service).is_some()));
+        let links_ok = state.folders.iter().all(|f| {
+            f.link
+                .as_deref()
+                .is_none_or(|l| f.page(l, service).is_some())
+        });
         if state.tag != CURSOR_TAG || !links_ok {
             return Err(expired());
         }
@@ -354,7 +355,9 @@ impl GraphMail {
     /// with `headers`, also the header list.
     fn first_link(&self, folder: &str, headers: bool) -> Url {
         let mut url = match self.api.service {
-            Service::Graph => self.api.url(&["me", "mailFolders", folder, "messages", "delta"]),
+            Service::Graph => self
+                .api
+                .url(&["me", "mailFolders", folder, "messages", "delta"]),
             Service::OutlookRest => self.api.url(&["me", "mailFolders", folder, "messages"]),
         };
         url.query_pairs_mut()
@@ -478,10 +481,7 @@ impl GraphMail {
                 let Some(link) = state.next.as_deref() else {
                     return Err(expired());
                 };
-                let (url, link_folder) = self
-                    .api
-                    .mail_messages_link(link)
-                    .ok_or_else(expired)?;
+                let (url, link_folder) = self.api.mail_messages_link(link).ok_or_else(expired)?;
                 if link_folder != state.target {
                     return Err(expired());
                 }

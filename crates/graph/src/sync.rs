@@ -158,9 +158,10 @@ impl Graph {
             Some((was, link)) if was == window => (Coverage::Delta, link),
             _ => {
                 let mut url = match self.api.service {
-                    Service::Graph => self
-                        .api
-                        .url(&["me", "calendars", calendar, "calendarView", "delta"]),
+                    Service::Graph => {
+                        self.api
+                            .url(&["me", "calendars", calendar, "calendarView", "delta"])
+                    }
                     Service::OutlookRest => {
                         self.api.url(&["me", "calendars", calendar, "calendarView"])
                     }

@@ -14,8 +14,8 @@ use serde_json::json;
 use super::account_state::{engine_now, imap_may_be_off};
 use super::{fixing, qobject};
 use crate::service::{
-    BROWSER_TEXT, MICROSOFT_BROWSER_TEXT, MICROSOFT_WAITING_TEXT, SignInError, WAITING_TEXT,
-    done_text, service,
+    BROWSER_TEXT, MICROSOFT_BROWSER_TEXT, MICROSOFT_DEVICE_CODE_TEXT, MICROSOFT_WAITING_TEXT,
+    MicrosoftPrompt, SignInError, WAITING_TEXT, done_text, service,
 };
 
 impl qobject::MailService {
@@ -26,7 +26,12 @@ impl qobject::MailService {
 
     pub(super) fn add_microsoft_account(&self, hint: &QString) {
         let hint = hint.to_string().trim().to_owned();
-        self.run_microsoft_sign_in(None, (!hint.is_empty()).then_some(hint));
+        self.run_microsoft_sign_in(None, (!hint.is_empty()).then_some(hint), false);
+    }
+
+    pub(super) fn add_microsoft_device_code_account(&self, hint: &QString) {
+        let hint = hint.to_string().trim().to_owned();
+        self.run_microsoft_sign_in(None, (!hint.is_empty()).then_some(hint), true);
     }
 
     pub(super) fn confirm_microsoft_account(&self) {
@@ -119,7 +124,12 @@ impl qobject::MailService {
     /// for one up to `done`) and reports each step with `microsoftSignIn`. A sign-in that a
     /// newer one replaced says nothing. It starts here on the GUI thread, so a `cancelSignIn`
     /// right after counts.
-    pub(super) fn run_microsoft_sign_in(&self, again: Option<AccountId>, hint: Option<String>) {
+    pub(super) fn run_microsoft_sign_in(
+        &self,
+        again: Option<AccountId>,
+        hint: Option<String>,
+        force_device_code: bool,
+    ) {
         let qt = self.qt_thread();
         let s = service();
         let id = again.map_or(-1.0, |a| a.0 as f64);
@@ -128,13 +138,29 @@ impl qobject::MailService {
                 service.microsoft_sign_in(id, QString::from(state), QString::from(json.as_str()))
             });
         };
-        let browser = {
+        let on_prompt = {
             let report = report.clone();
-            move |url: &str| {
-                report(
-                    "browser",
-                    sign_in_json(MICROSOFT_BROWSER_TEXT.into(), url, ""),
-                );
+            move |prompt: MicrosoftPrompt<'_>| {
+                match prompt {
+                    MicrosoftPrompt::Browser { url } => {
+                        report(
+                            "browser",
+                            sign_in_json(MICROSOFT_BROWSER_TEXT.into(), url, ""),
+                        );
+                    }
+                    MicrosoftPrompt::DeviceCode { url, user_code } => {
+                        report(
+                            "deviceCode",
+                            json!({
+                                "text": MICROSOFT_DEVICE_CODE_TEXT,
+                                "url": url,
+                                "userCode": user_code,
+                                "details": "",
+                            })
+                            .to_string(),
+                        );
+                    }
+                }
                 report(
                     "waiting",
                     sign_in_json(MICROSOFT_WAITING_TEXT.into(), "", ""),
@@ -150,7 +176,7 @@ impl qobject::MailService {
         type Step = Pin<Box<dyn Future<Output = Option<(&'static str, String)>> + Send>>;
         let step: Step = match again {
             None => {
-                let sign_in = s.sign_in_with_microsoft(hint, browser);
+                let sign_in = s.sign_in_with_microsoft_prompt(hint, force_device_code, on_prompt);
                 Box::pin(async move {
                     match sign_in.await {
                         Ok(signed_in) => Some((
@@ -170,7 +196,7 @@ impl qobject::MailService {
             Some(account) => {
                 // Before the sign-in wakes the loop, so the first sync's answer is not missed.
                 let mut events = s.engine.events();
-                let sign_in = s.reconnect(account, browser);
+                let sign_in = s.reconnect_microsoft(account, on_prompt);
                 Box::pin(async move {
                     match sign_in.await {
                         // Microsoft signs in even when IMAP is off: the first sync says

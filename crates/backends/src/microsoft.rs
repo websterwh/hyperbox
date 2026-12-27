@@ -12,6 +12,9 @@ use crate::ClientUnavailable;
 pub const GRAPH_HOST: &str = "graph.microsoft.com";
 /// OutlookService REST v2.0 host, used when the tenant blocks third-party IMAP/Graph consent.
 pub const OUTLOOK_REST_HOST: &str = "outlook.office365.com";
+/// First-party Microsoft public client id used for OutlookService REST v2.0 device-code sign-in
+/// and silent refresh when the tenant blocks third-party Entra apps.
+pub const OUTLOOK_REST_CLIENT_ID: &str = "9199bf20-a13f-4107-85dc-02114787ef48";
 
 /// Where Microsoft sign-in is.
 #[derive(Clone)]
@@ -24,6 +27,15 @@ impl Microsoft {
     pub fn from_config() -> std::result::Result<Self, ClientUnavailable> {
         let client =
             OAuthClient::from_config_for(&MICROSOFT).map_err(ClientUnavailable::NotSetUp)?;
+        Ok(Self {
+            oauth: OAuth::new(client, MICROSOFT.endpoints()).map_err(ClientUnavailable::Failed)?,
+        })
+    }
+
+    /// First-party Microsoft client (`9199bf20`) for OutlookService REST v2.0.
+    pub fn outlook_rest() -> std::result::Result<Self, ClientUnavailable> {
+        let client = OAuthClient::new(&MICROSOFT, OUTLOOK_REST_CLIENT_ID, None)
+            .map_err(ClientUnavailable::Failed)?;
         Ok(Self {
             oauth: OAuth::new(client, MICROSOFT.endpoints()).map_err(ClientUnavailable::Failed)?,
         })

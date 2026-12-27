@@ -413,9 +413,20 @@ impl Service {
                         .await?
                 }
                 Issuer::Microsoft => {
-                    ticket
-                        .guard(self.microsoft_sign_in(expected, None, browser))
-                        .await?
+                    let outlook_rest = account.mail.backend == MailBackend::OutlookRest;
+                    let (oauth, grant, address, _) = ticket
+                        .guard(self.microsoft_sign_in_prompt(
+                            expected,
+                            None,
+                            outlook_rest,
+                            move |prompt| {
+                                if let super::MicrosoftPrompt::Browser { url } = prompt {
+                                    browser(url);
+                                }
+                            },
+                        ))
+                        .await?;
+                    (oauth, grant, address)
                 }
                 // `browser_issuer` gives no Fastmail yet: its sign-in waits for its artboard.
                 Issuer::Fastmail => {
@@ -424,6 +435,44 @@ impl Service {
                     )));
                 }
             };
+            let _changing = self.account_changes.lock().await;
+            let account = self
+                .account(id)
+                .ok_or_else(|| Error::NotFound("This account is removed.".into()))?;
+            ticket.commit()?;
+            self.reconnected(account, &secrets, oauth, grant).await
+        }
+    }
+
+    /// Reconnects a Microsoft Account, supporting both browser PKCE and `OutlookRest`
+    /// device-code prompts via `on_prompt`.
+    pub fn reconnect_microsoft(
+        &self,
+        id: AccountId,
+        on_prompt: impl FnOnce(super::MicrosoftPrompt<'_>) + Send,
+    ) -> impl Future<Output = std::result::Result<Account, SignInError>> + Send {
+        let mut ticket = self.sign_in.begin();
+        async move {
+            let secrets = self.keyring()?;
+            let (account, issuer) = self
+                .account(id)
+                .and_then(|a| browser_issuer(&a).map(|issuer| (a, issuer)))
+                .ok_or_else(|| {
+                    SignInError::Failed(Error::NotFound(format!(
+                        "account {} does not sign in in the browser",
+                        id.0
+                    )))
+                })?;
+            if issuer != Issuer::Microsoft {
+                return Err(SignInError::Failed(Error::Invalid(
+                    "This account does not sign in with Microsoft.".into(),
+                )));
+            }
+            let expected = Some(account.address.as_str());
+            let outlook_rest = account.mail.backend == MailBackend::OutlookRest;
+            let (oauth, grant, _, _) = ticket
+                .guard(self.microsoft_sign_in_prompt(expected, None, outlook_rest, on_prompt))
+                .await?;
             let _changing = self.account_changes.lock().await;
             let account = self
                 .account(id)

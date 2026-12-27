@@ -56,8 +56,8 @@ pub use google::{ClientUnavailable, Google, signs_in_with_google};
 pub use google_calendar::{GoogleCalendars, ReadSession, Readers, Writers};
 use hyperbox_imap::Fingerprint;
 pub use microsoft::{
-    GRAPH_HOST, Microsoft, OUTLOOK_REST_HOST, microsoft_profile, microsoft_settings,
-    signed_in_profile, signs_in_with_microsoft,
+    GRAPH_HOST, Microsoft, OUTLOOK_REST_CLIENT_ID, OUTLOOK_REST_HOST, microsoft_profile,
+    microsoft_settings, signed_in_profile, signs_in_with_microsoft,
 };
 use pins::AccountPins;
 pub use pins::{CERTIFICATE, Pinned, record_certificate};
@@ -151,6 +151,22 @@ impl Backends {
     /// Microsoft, for sign-in: the fixed one, else the client from the configuration.
     pub fn microsoft(&self) -> std::result::Result<Microsoft, ClientUnavailable> {
         Microsoft::resolve(&self.microsoft)
+    }
+
+    /// Microsoft for `account`: uses the fixed test server if set, else [`Microsoft::outlook_rest`]
+    /// for `OutlookRest` accounts, else the configured Entra client.
+    pub fn microsoft_for(
+        &self,
+        account: &Account,
+    ) -> std::result::Result<Microsoft, ClientUnavailable> {
+        if let Some(fixed) = &self.microsoft {
+            return Ok(fixed.clone());
+        }
+        if matches!(account.mail.backend, MailBackend::OutlookRest) {
+            Microsoft::outlook_rest()
+        } else {
+            Microsoft::from_config()
+        }
     }
 
     /// The Google Calendar sessions, for the app's calendar sign-in and week refresh.
@@ -573,7 +589,7 @@ impl Backends {
     /// The Account's token source from its issuer, kept so a new sign-in reaches its loop.
     fn account_tokens(&self, account: &Account, secrets: &Arc<dyn Secrets>) -> Arc<AccountTokens> {
         let (issuer, oauth) = match account.profile.issuer() {
-            Some(Issuer::Microsoft) => ("Microsoft", self.microsoft().map(|m| m.oauth)),
+            Some(Issuer::Microsoft) => ("Microsoft", self.microsoft_for(account).map(|m| m.oauth)),
             Some(Issuer::Fastmail) => ("Fastmail", self.fastmail.oauth(account)),
             Some(Issuer::Google) | None => ("Google", self.google().map(|g| g.oauth)),
         };
@@ -759,15 +775,14 @@ impl Plan {
         match &calendar.backend {
             CalendarBackend::GoogleApi => Some(Calendar::Google),
             // A Microsoft token goes only to Microsoft: the mail must sign in with Microsoft.
-            CalendarBackend::Graph | CalendarBackend::OutlookRest => {
-                (calendar.credential == CredentialRef::SameAsMail
-                    && account.mail.credential
-                        == CredentialRef::OAuth {
-                            grant: GrantId::Mail,
-                        }
-                    && account.profile.issuer() == Some(Issuer::Microsoft))
-                .then_some(Calendar::Graph)
-            }
+            CalendarBackend::Graph | CalendarBackend::OutlookRest => (calendar.credential
+                == CredentialRef::SameAsMail
+                && account.mail.credential
+                    == CredentialRef::OAuth {
+                        grant: GrantId::Mail,
+                    }
+                && account.profile.issuer() == Some(Issuer::Microsoft))
+            .then_some(Calendar::Graph),
             CalendarBackend::CalDav { home_set } => {
                 let home = Url::parse(home_set)
                     .ok()
